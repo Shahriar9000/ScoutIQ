@@ -26,11 +26,14 @@ def load_recommendations(path: str) -> pd.DataFrame:
     """Load the Spark-generated recommendation dataset."""
     return pd.read_parquet(path)
 
+#This preserves local development support while allowing the deployed app to read the packaged Parquet file.
+data_path = os.getenv("SCOUTIQ_DASHBOARD")
+if not data_path:
+    if Path("dashboard/data/recommendations.parquet").exists():
+        data_path = "dashboard/data/recommendations.parquet"
+    else:
+        data_path = "data/mls-lake/dashboard"
 
-data_path = os.getenv(
-    "SCOUTIQ_DASHBOARD",
-    "data/mls-lake/dashboard",
-)
 
 if not Path(data_path).exists():
     st.error(f"Dashboard data not found: {data_path}")
