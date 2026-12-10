@@ -12,10 +12,34 @@ from pathlib import Path
 
 from itscalledsoccer import AmericanSoccerAnalysis
 
-
 def as_pandas(frame):
-    """Convert the ASA client's Polars dataframe to Pandas."""
-    return frame.to_pandas() if hasattr(frame, "to_pandas") else frame
+    """Convert ASA data to a Parquet-compatible Pandas DataFrame."""
+    import pandas as pd
+
+    df = frame.to_pandas() if hasattr(frame, "to_pandas") else frame
+    df = df.copy()
+
+    for column in df.columns:
+        if df[column].dtype == "object":
+            contains_nested_values = df[column].map(
+                lambda value: isinstance(value, (list, dict))
+            ).any()
+
+            if contains_nested_values:
+                df[column] = df[column].map(
+                    lambda value: (
+                        json.dumps(value)
+                        if isinstance(value, (list, dict))
+                        else None
+                        if value is None or (
+                            not isinstance(value, (list, dict))
+                            and pd.isna(value)
+                        )
+                        else str(value)
+                    )
+                )
+
+    return df
 
 
 def write_snapshot(label, frame, output_dir, inventory):
@@ -47,7 +71,7 @@ def main():
     datasets = {
         "players": lambda: asa.get_players(leagues="mls"),
         "teams": lambda: asa.get_teams(leagues="mls"),
-        "games": lambda: asa.get_games(leagues="mls", seasons=args.season),
+        "games": lambda: asa.get_games(leagues="mls", season_name=args.season),
         "player_xg_by_game": lambda: asa.get_player_xgoals(
             leagues="mls", season_name=args.season, split_by_games=True, split_by_teams=True
         ),
@@ -57,9 +81,9 @@ def main():
         "player_gplus_by_game": lambda: asa.get_player_goals_added(
             leagues="mls", season_name=args.season, split_by_games=True, split_by_teams=True
         ),
-        "team_xg": lambda: asa.get_team_xgoals(
-            leagues="mls", season_name=args.season, split_by_teams=True
-        ),
+        # "team_xg": lambda: asa.get_team_xgoals(
+        #     leagues="mls", season_name=args.season, split_by_teams=True
+        # ),
     }
 
     for name, fetch in datasets.items():
