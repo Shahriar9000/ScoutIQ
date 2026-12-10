@@ -9,3 +9,7 @@ data/
 spark-warehouse/
 metastore_db/
 *.log
+
+# Benchmark-generated datasets and Delta outputs
+benchmarks/data/
+benchmarks/results/
