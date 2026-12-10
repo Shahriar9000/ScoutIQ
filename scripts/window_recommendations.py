@@ -18,25 +18,75 @@ FEATURES = [
     "passing_above_expected_pp",
 ]
 
+def apply_recency_weights(rows, end_year, decay=1.0):
+    """
+    Apply exponential recency weights.
+
+    decay=1.0: equal weighting
+    decay<1.0: newer seasons have greater influence
+    """
+    if not 0 < decay <= 1.0:
+        raise ValueError("Decay must be between 0 and 1.")
+
+    result = rows.copy()
+
+    result["season_weight"] = (
+        decay ** (end_year - result["season"])
+    )
+
+    return result
+
 
 def aggregate_profiles(rows, group_columns):
-    """Recalculate rates from totals, not averaged percentages."""
+    """Aggregate raw totals and recency-weighted performance."""
+
+    data = rows.copy()
+
+    # Default to equal weighting when no weights are provided.
+    if "season_weight" not in data.columns:
+        data["season_weight"] = 1.0
+
+    # Multiply all statistical totals by their season weight.
+    weighted_fields = [
+        "minutes",
+        "total_xg",
+        "total_shots",
+        "pass_attempts",
+        "completed_passes",
+        "expected_passes",
+        "total_interrupting_gplus",
+        "defensive_minutes",
+    ]
+
+    for field in weighted_fields:
+        data[f"weighted_{field}"] = (
+            data[field] * data["season_weight"]
+        )
+
+    # Retain actual totals for sample-size filtering and display.
+    aggregations = {
+        "minutes": ("minutes", "sum"),
+        "matches": ("matches", "sum"),
+        "total_xg": ("total_xg", "sum"),
+        "total_shots": ("total_shots", "sum"),
+        "pass_attempts": ("pass_attempts", "sum"),
+        "completed_passes": ("completed_passes", "sum"),
+        "expected_passes": ("expected_passes", "sum"),
+        "total_interrupting_gplus": (
+            "total_interrupting_gplus", "sum"
+        ),
+        "defensive_minutes": ("defensive_minutes", "sum"),
+    }
+
+    # Add weighted totals as separate columns.
+    for field in weighted_fields:
+        aggregations[f"weighted_{field}"] = (
+            f"weighted_{field}", "sum"
+        )
 
     result = (
-        rows.groupby(group_columns, dropna=False)
-        .agg(
-            minutes=("minutes", "sum"),
-            matches=("matches", "sum"),
-            total_xg=("total_xg", "sum"),
-            total_shots=("total_shots", "sum"),
-            pass_attempts=("pass_attempts", "sum"),
-            completed_passes=("completed_passes", "sum"),
-            expected_passes=("expected_passes", "sum"),
-            total_interrupting_gplus=(
-                "total_interrupting_gplus", "sum"
-            ),
-            defensive_minutes=("defensive_minutes", "sum"),
-        )
+        data.groupby(group_columns, dropna=False)
+        .agg(**aggregations)
         .reset_index()
     )
 
@@ -46,28 +96,45 @@ def aggregate_profiles(rows, group_columns):
             * factor
         )
 
+    # Rates now reflect recency-weighted performance.
     result["xg90"] = rate(
-        result["total_xg"], result["minutes"], 90
+        result["weighted_total_xg"],
+        result["weighted_minutes"],
+        90,
     )
+
     result["shots90"] = rate(
-        result["total_shots"], result["minutes"], 90
+        result["weighted_total_shots"],
+        result["weighted_minutes"],
+        90,
     )
+
     result["passes90"] = rate(
-        result["pass_attempts"], result["minutes"], 90
+        result["weighted_pass_attempts"],
+        result["weighted_minutes"],
+        90,
     )
+
     result["pass_completion_pct"] = rate(
-        result["completed_passes"], result["pass_attempts"], 100
+        result["weighted_completed_passes"],
+        result["weighted_pass_attempts"],
+        100,
     )
+
     result["expected_pass_completion_pct"] = rate(
-        result["expected_passes"], result["pass_attempts"], 100
+        result["weighted_expected_passes"],
+        result["weighted_pass_attempts"],
+        100,
     )
+
     result["passing_above_expected_pp"] = (
         result["pass_completion_pct"]
         - result["expected_pass_completion_pct"]
     )
+
     result["interrupting_gplus90"] = rate(
-        result["total_interrupting_gplus"],
-        result["defensive_minutes"],
+        result["weighted_total_interrupting_gplus"],
+        result["weighted_defensive_minutes"],
         90,
     )
 
@@ -82,12 +149,20 @@ def build_recommendations(
     position,
     min_minutes,
     external_only=False,
+    decay=1.0,
 ):
 
     window = seasonal.loc[
         seasonal["season"].between(start_year, end_year)
         & seasonal["position"].eq(position)
     ].copy()
+
+    # Weight newer seasons more heavily.
+    window = apply_recency_weights(
+        window,
+        end_year=end_year,
+        decay=decay,
+    )
 
     if window.empty:
         raise ValueError("No observations for this season/position.")
@@ -205,6 +280,12 @@ def main():
     )
     parser.add_argument("--position", default="CM")
     parser.add_argument("--min-minutes", type=int, default=900)
+    parser.add_argument(
+        "--decay",
+        type=float,
+        default=1.0,
+        help="Recency decay factor: 1.0 = equal weighting",
+    )
     parser.add_argument("--external-only", action="store_true")
 
     args = parser.parse_args()
@@ -222,6 +303,7 @@ def main():
         args.position,
         args.min_minutes,
         external_only=args.external_only,
+        decay=args.decay,
     )
 
     OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -233,9 +315,11 @@ def main():
 
     mode = "external" if args.external_only else "all"
 
+    decay_label = f"decay-{args.decay:.2f}".replace(".", "p")
+
     filename = (
         f"{team_slug}-{args.start}-{args.end}-"
-        f"{args.position}-{mode}.parquet"
+        f"{args.position}-{mode}-{decay_label}.parquet"
     )
 
     output_path = OUTPUT / filename
@@ -244,6 +328,7 @@ def main():
     print("Eligible player profiles:", len(result))
     print("Target team:", args.team)
     print("Season window:", args.start, "-", args.end)
+    print("Recency decay:", args.decay)
 
     print("\nTOP 10 RECOMMENDATIONS")
     print(
