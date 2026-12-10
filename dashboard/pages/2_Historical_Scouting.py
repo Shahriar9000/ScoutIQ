@@ -99,6 +99,29 @@ external_only = st.sidebar.checkbox(
     ),
 )
 
+recency_decay = st.sidebar.slider(
+    "Recent-form weighting",
+    min_value=0.5,
+    max_value=1.0,
+    value=1.0,
+    step=0.05,
+    help=(
+        "1.0 gives equal weight to each season's statistics. "
+        "Lower values prioritize newer seasons. "
+        "For example, 0.70 assigns relative weights of "
+        "0.49, 0.70 and 1.00 to 2023, 2024 and 2025."
+    ),
+)
+
+st.sidebar.caption(
+    f"Decay factor: {recency_decay:.2f} | "
+    + (
+        "Equal weighting"
+        if recency_decay == 1.0
+        else "Recent seasons prioritized"
+    )
+)
+
 st.sidebar.divider()
 st.sidebar.subheader("Advanced filters")
 
@@ -124,29 +147,6 @@ min_xg90 = st.sidebar.slider(
     step=0.01,
 )
 
-player_search = st.sidebar.text_input(
-    "Search player",
-    placeholder="e.g. Robin Lod",
-)
-
-min_defensive_gplus90 = st.sidebar.slider(
-    "Minimum defensive g+ per 90",
-    min_value=-0.10,
-    max_value=0.30,
-    value=-0.10,
-    step=0.01,
-    help=(
-        "Interrupting Goals Added per 90 minutes. "
-        "This measures defensive contribution, "
-        "not tackles won."
-    ),
-)
-
-require_defensive_data = st.sidebar.checkbox(
-    "Require defensive data",
-    value=False,
-    help="Exclude players without recorded defensive g+ statistics.",
-)
 # ---------------------------
 # Dynamic recommendations
 # ---------------------------
@@ -160,6 +160,7 @@ try:
         position=position,
         min_minutes=min_minutes,
         external_only=external_only,
+        decay=recency_decay
     )
 except ValueError as exc:
     st.warning(str(exc))
@@ -178,32 +179,6 @@ filtered = recommendations.loc[
     & recommendations["xg90"].ge(min_xg90)
 ].copy()
 
-# Preserve players without defensive data unless
-# the user explicitly requests defensive filtering.
-if require_defensive_data:
-    filtered = filtered[
-        filtered["interrupting_gplus90"].notna()
-    ]
-
-# Apply minimum defensive contribution threshold
-# only when the slider is above its default value.
-if min_defensive_gplus90 > -0.10:
-    filtered = filtered[
-        filtered["interrupting_gplus90"].ge(
-            min_defensive_gplus90
-        )
-    ]
-
-if player_search.strip():
-    filtered = filtered[
-        filtered["player_name"].str.contains(
-            player_search.strip(),
-            case=False,
-            regex=False,
-            na=False,
-        )
-    ]
-
 st.subheader(
     f"{team} — {position} recruitment analysis"
 )
@@ -211,6 +186,15 @@ st.subheader(
 st.caption(
     f"MLS {start_year}–{end_year} | "
     f"{'External players' if external_only else 'All players'}"
+)
+
+st.caption(
+    f"Recency decay: {recency_decay:.2f} — "
+    + (
+        "equal weighting"
+        if recency_decay == 1.0
+        else "recent performances prioritized"
+    )
 )
 
 c1, c2, c3 = st.columns(3)
