@@ -124,6 +124,29 @@ min_xg90 = st.sidebar.slider(
     step=0.01,
 )
 
+player_search = st.sidebar.text_input(
+    "Search player",
+    placeholder="e.g. Robin Lod",
+)
+
+min_defensive_gplus90 = st.sidebar.slider(
+    "Minimum defensive g+ per 90",
+    min_value=-0.10,
+    max_value=0.30,
+    value=-0.10,
+    step=0.01,
+    help=(
+        "Interrupting Goals Added per 90 minutes. "
+        "This measures defensive contribution, "
+        "not tackles won."
+    ),
+)
+
+require_defensive_data = st.sidebar.checkbox(
+    "Require defensive data",
+    value=False,
+    help="Exclude players without recorded defensive g+ statistics.",
+)
 # ---------------------------
 # Dynamic recommendations
 # ---------------------------
@@ -154,6 +177,32 @@ filtered = recommendations.loc[
     )
     & recommendations["xg90"].ge(min_xg90)
 ].copy()
+
+# Preserve players without defensive data unless
+# the user explicitly requests defensive filtering.
+if require_defensive_data:
+    filtered = filtered[
+        filtered["interrupting_gplus90"].notna()
+    ]
+
+# Apply minimum defensive contribution threshold
+# only when the slider is above its default value.
+if min_defensive_gplus90 > -0.10:
+    filtered = filtered[
+        filtered["interrupting_gplus90"].ge(
+            min_defensive_gplus90
+        )
+    ]
+
+if player_search.strip():
+    filtered = filtered[
+        filtered["player_name"].str.contains(
+            player_search.strip(),
+            case=False,
+            regex=False,
+            na=False,
+        )
+    ]
 
 st.subheader(
     f"{team} — {position} recruitment analysis"
